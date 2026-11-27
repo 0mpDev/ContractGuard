@@ -1,3 +1,4 @@
+from app.config import GROQ_MODEL
 from app.services.llm import get_client
 
 
@@ -66,7 +67,7 @@ Requirements:
 
     try:
         response = get_client().chat.completions.create(
-            model="openai/gpt-oss-120b",
+            model=GROQ_MODEL,
             temperature=0.3,
             messages=[
                 {

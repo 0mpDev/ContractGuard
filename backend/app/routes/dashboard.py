@@ -2,8 +2,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
-from app.database import get_db
+from app.auth import get_current_user, require_role
+from app.database import engine, get_db
 from app.models.contract import Contract
+from app.models.user import User
+from app.routes.contracts import get_contract_for_user
 from app.services.citation_engine import (
     build_clause_citations,
     build_fallback_citations,
@@ -37,7 +40,7 @@ def serialize_contract(contract: Contract):
 
     # FIX 3 — only rebuild if truly missing, not on every request
     if not citations:
-        pages = load_pages_from_upload(contract.filename)
+        pages = load_pages_from_upload(contract.id)
 
         if pages:
             citations = build_clause_citations(
@@ -55,7 +58,10 @@ def serialize_contract(contract: Contract):
 
 
 @router.get("/summary")
-def dashboard_summary(db: Session = Depends(get_db)):
+def dashboard_summary(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     total_contracts = db.query(Contract).count()
 
     low_risk = db.query(Contract).filter(
@@ -90,13 +96,16 @@ def dashboard_summary(db: Session = Depends(get_db)):
 
 
 @router.get("/health")
-def dashboard_health(db: Session = Depends(get_db)):
+def dashboard_health(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_role("manager")),
+):
     latest_contract = db.query(Contract).order_by(
         Contract.created_at.desc()
     ).first()
 
     return {
-        "database": "supabase_postgres",
+        "database": engine.dialect.name,
         "connected": True,
         "contracts_count": db.query(Contract).count(),
         "latest_contract_id": latest_contract.id if latest_contract else None,
@@ -112,7 +121,8 @@ def list_contracts(
     # FIX 4 — pagination
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     query = apply_contract_filters(
         db.query(Contract),
@@ -120,6 +130,10 @@ def list_contracts(
         document_type,
         workflow_status
     )
+
+    # Analysts only ever see their own uploads; managers see everything
+    if user.role != "manager":
+        query = query.filter(Contract.submitted_by == user.email)
 
     total = query.count()
     contracts = query.order_by(
@@ -137,17 +151,10 @@ def list_contracts(
 @router.get("/contracts/{contract_id}")
 def get_contract_detail(
     contract_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    contract = db.query(Contract).filter(
-        Contract.id == contract_id
-    ).first()
-
-    if not contract:
-        raise HTTPException(
-            status_code=404,
-            detail="Contract not found"
-        )
+    contract = get_contract_for_user(db, contract_id, user)
 
     return serialize_contract(contract)
 
@@ -158,8 +165,15 @@ def analyst_dashboard(
     risk_band: str | None = Query(default=None),
     document_type: str | None = Query(default=None),
     workflow_status: str | None = Query(default=None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
+    email = email.strip().lower()
+
+    # You can only open your own analyst dashboard (managers may look at anyone's)
+    if user.role != "manager" and email != user.email:
+        raise HTTPException(status_code=403, detail="You can only view your own dashboard.")
+
     # FIX 1 — filter by email in SQL not Python
     all_query = apply_contract_filters(
         db.query(Contract),
@@ -196,7 +210,8 @@ def manager_dashboard(
     risk_band: str | None = Query(default=None),
     document_type: str | None = Query(default=None),
     workflow_status: str | None = Query(default=None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(require_role("manager")),
 ):
     queue_statuses = ["PENDING_MANAGER_REVIEW", "ESCALATED"]
 

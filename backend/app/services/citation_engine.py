@@ -116,19 +116,14 @@ def build_fallback_citations(contract, max_items: int = 12):
     )
 
 
-def load_pages_from_upload(filename: str):
-    if not filename:
+def load_pages_from_upload(contract_id: int):
+    """Load the stored PDF for a contract. Files are saved as "<contract_id>_<name>", so
+    looking up by id can never pick up another contract's file with the same name."""
+    if not contract_id:
         return []
 
     uploads = Path(__file__).resolve().parents[2] / "uploads"
-    candidates = [
-        path for path in uploads.glob("*")
-        if path.is_file()
-        and (
-            path.name.lower() == filename.lower()
-            or path.name.lower().endswith(f"_{filename.lower()}")
-        )
-    ]
+    candidates = sorted(p for p in uploads.glob(f"{contract_id}_*") if p.is_file())
 
     if not candidates:
         return []

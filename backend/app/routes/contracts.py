@@ -1,13 +1,17 @@
+import json
+import logging
 from pathlib import Path
 
+import groq
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException
 from sqlalchemy.orm import Session
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-
-from app.config import GROQ_API_KEY
+from app.auth import get_current_user, require_role
+from app.config import GROQ_API_KEY, GROQ_MODEL, MAX_UPLOAD_MB
 from app.database import get_db
 from app.models.contract import Contract
+from app.models.user import User
 
 from app.services.parser import extract_pages_from_pdf, InvalidPDFError
 from app.services.extractor import extract_contract_data
@@ -21,6 +25,7 @@ from app.services.ambiguity_engine import detect_ambiguities
 from app.services.remediation_engine import generate_clause_recommendations
 
 router = APIRouter()
+logger = logging.getLogger("contractguard")
 
 # Valid workflow transitions — FIX 4
 ALLOWED_TRANSITIONS = {
@@ -33,25 +38,60 @@ ALLOWED_TRANSITIONS = {
 }
 
 
+# Who may perform which workflow action (enforced on the server, not just hidden in the UI)
+ANALYST_ACTIONS = {"SUBMIT_FOR_REVIEW", "ESCALATE"}
+MANAGER_ACTIONS = {"APPROVE", "REJECT", "SEND_BACK", "ESCALATE"}
+
+
 class WorkflowAction(BaseModel):
-    action: str
-    notes: str | None = None
+    action: str = Field(max_length=40)
+    notes: str | None = Field(default=None, max_length=5000)
 
 
 class VendorMailRequest(BaseModel):
-    decision: str
-    recipient_email: str | None = None
-    notes: str | None = None
+    decision: str = Field(max_length=40)
+    recipient_email: str | None = Field(default=None, max_length=254)
+    notes: str | None = Field(default=None, max_length=5000)
     send: bool = False
 
 
+def get_contract_for_user(db: Session, contract_id: int, user: User) -> Contract:
+    """Fetch a contract the user is allowed to see.
+
+    Managers can see everything. Analysts only see contracts they uploaded; for anything
+    else we return 404 (not 403) so contract IDs can't be probed.
+    """
+    contract = db.query(Contract).filter(Contract.id == contract_id).first()
+
+    if not contract:
+        raise HTTPException(status_code=404, detail="Contract not found")
+
+    if user.role != "manager" and (contract.submitted_by or "").lower() != user.email:
+        raise HTTPException(status_code=404, detail="Contract not found")
+
+    return contract
+
+
 @router.post("/upload")
-async def upload_contract(
+def upload_contract(
     file: UploadFile = File(...),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(require_role("analyst")),
 ):
+    # NOTE: deliberately a plain `def` - the LLM calls below block for many seconds, and
+    # FastAPI runs sync endpoints in a worker thread so other requests keep being served.
     try:
-        contents = await file.read()
+        max_bytes = MAX_UPLOAD_MB * 1024 * 1024
+        contents = file.file.read(max_bytes + 1)
+
+        if len(contents) > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File is too large. Maximum size is {MAX_UPLOAD_MB} MB."
+            )
+
+        if not contents:
+            raise HTTPException(status_code=400, detail="The uploaded file is empty.")
 
         try:
             pages = extract_pages_from_pdf(contents)
@@ -112,8 +152,8 @@ async def upload_contract(
             recommendation=risk_analysis["recommendation"],
             status=risk_analysis["recommendation"],
 
-            submitted_by="analyst@risklens.ai",
-            assigned_manager="manager@risklens.ai",
+            submitted_by=user.email,
+            assigned_manager=None,
             workflow_status=workflow_status,
 
             procurement_kpis={
@@ -178,22 +218,46 @@ async def upload_contract(
     except HTTPException:
         raise
 
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except RuntimeError as e:
+        # e.g. GROQ_API_KEY missing
+        logger.error("Upload failed: %s", e)
+        raise HTTPException(status_code=503, detail="The AI service is not configured on the server.")
+
+    except groq.APIStatusError as e:
+        logger.error("Groq API error %s: %s", e.status_code, e)
+        raise HTTPException(
+            status_code=502,
+            detail=f"The AI service returned an error (HTTP {e.status_code}). Check the model name and API key."
+        )
+
+    except groq.APIConnectionError as e:
+        logger.error("Could not reach Groq: %s", e)
+        raise HTTPException(status_code=502, detail="Could not reach the AI service. Please try again.")
+
+    except json.JSONDecodeError as e:
+        logger.error("AI returned invalid JSON: %s", e)
+        raise HTTPException(status_code=502, detail="The AI returned an unreadable response. Please try again.")
+
+    except Exception:
+        logger.exception("Unexpected error while analysing contract")
+        raise HTTPException(status_code=500, detail="Something went wrong while analysing this contract.")
 
 
 @router.patch("/{contract_id}/workflow")
 def update_workflow(
     contract_id: int,
     payload: WorkflowAction,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    contract = db.query(Contract).filter(
-        Contract.id == contract_id
-    ).first()
+    contract = get_contract_for_user(db, contract_id, user)
 
-    if not contract:
-        raise HTTPException(status_code=404, detail="Contract not found")
+    permitted = MANAGER_ACTIONS if user.role == "manager" else ANALYST_ACTIONS
+    if payload.action not in permitted:
+        raise HTTPException(
+            status_code=403,
+            detail=f"As {user.role}, you are not allowed to perform '{payload.action}'."
+        )
 
     # FIX 4 — validate transition is allowed
     current_status = contract.workflow_status or "AI_ANALYZED"
@@ -242,14 +306,10 @@ def update_workflow(
 def compose_vendor_mail(
     contract_id: int,
     payload: VendorMailRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(require_role("manager")),
 ):
-    contract = db.query(Contract).filter(
-        Contract.id == contract_id
-    ).first()
-
-    if not contract:
-        raise HTTPException(status_code=404, detail="Contract not found")
+    contract = get_contract_for_user(db, contract_id, user)
 
     decision = payload.decision.upper()
     recipient = payload.recipient_email or "vendor@example.com"
@@ -274,17 +334,11 @@ def compose_vendor_mail(
         "delivery_reason": delivery["reason"]
     }
 
-# Add this to app/routes/contracts.py
-# Place after the existing vendor-mail route, before model-health
-
-# ── Add this import at the top of contracts.py ──
-# from app.services.remediation_engine import generate_clause_recommendations
-
-
 @router.post("/{contract_id}/recommendations")
 def generate_recommendations(
     contract_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """
     On-demand: generate fix recommendations for all flagged risks,
@@ -292,12 +346,7 @@ def generate_recommendations(
     Called when the analyst clicks 'Generate Recommendations' in the UI.
     Results are cached back into the contract row.
     """
-    contract = db.query(Contract).filter(
-        Contract.id == contract_id
-    ).first()
-
-    if not contract:
-        raise HTTPException(status_code=404, detail="Contract not found")
+    contract = get_contract_for_user(db, contract_id, user)
 
     # Return cached result if already generated
     existing = (contract.procurement_kpis or {}).get("recommendations")
@@ -312,7 +361,7 @@ def generate_recommendations(
 
     # Load original contract text for context
     from app.services.citation_engine import load_pages_from_upload
-    pages = load_pages_from_upload(contract.filename)
+    pages = load_pages_from_upload(contract.id)
     contract_text = "\n".join(p.get("text", "") for p in pages) if pages else ""
 
     result = generate_clause_recommendations(
@@ -321,6 +370,14 @@ def generate_recommendations(
         ambiguity_findings=contract.ambiguity_findings or [],
         contract_text=contract_text,
     )
+
+    # Don't cache (or pretend success) if the AI call failed - let the user retry
+    if result.get("error"):
+        logger.error("Recommendation generation failed for contract %s: %s", contract_id, result["error"])
+        raise HTTPException(
+            status_code=502,
+            detail="Could not generate recommendations right now. Please try again."
+        )
 
     # Cache in procurement_kpis JSON column
     kpis = dict(contract.procurement_kpis or {})
@@ -340,14 +397,11 @@ def generate_recommendations(
 @router.delete("/{contract_id}/recommendations")
 def clear_recommendations_cache(
     contract_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Clear cached recommendations so they can be regenerated."""
-    contract = db.query(Contract).filter(
-        Contract.id == contract_id
-    ).first()
-    if not contract:
-        raise HTTPException(status_code=404, detail="Contract not found")
+    contract = get_contract_for_user(db, contract_id, user)
 
     kpis = dict(contract.procurement_kpis or {})
     kpis.pop("recommendations", None)
@@ -357,11 +411,40 @@ def clear_recommendations_cache(
     return {"message": "Recommendations cache cleared."}
 
 
+@router.delete("/{contract_id}")
+def delete_contract(
+    contract_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Delete a contract. Managers: any contract. Analysts: only their own, and not once it is decided."""
+    contract = get_contract_for_user(db, contract_id, user)
+
+    if user.role != "manager" and contract.workflow_status in ("APPROVED", "REJECTED"):
+        raise HTTPException(
+            status_code=403,
+            detail="Decided contracts can only be deleted by a manager.",
+        )
+
+    upload_dir = Path(__file__).resolve().parents[2] / "uploads"
+    for f in upload_dir.glob(f"{contract_id}_*"):
+        try:
+            f.unlink()
+        except OSError:
+            logger.warning("Could not delete upload file %s", f)
+
+    db.delete(contract)
+    db.commit()
+    logger.info("Contract %s deleted by %s", contract_id, user.email)
+
+    return {"message": "Contract deleted.", "id": contract_id}
+
+
 @router.get("/model-health")
 def model_health():
     return {
         "provider": "Groq",
-        "model": "openai/gpt-oss-120b",
+        "model": GROQ_MODEL,
         "api_key_configured": bool(GROQ_API_KEY),
         "status": "configured" if GROQ_API_KEY else "missing_api_key"
     }

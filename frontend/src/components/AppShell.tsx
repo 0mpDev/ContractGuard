@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   UploadCloud,
 } from "lucide-react";
+import { clearSession, useSession } from "@/lib/auth";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 
@@ -48,7 +49,13 @@ export default function AppShell({
   children: ReactNode;
 }) {
   const router = useRouter();
+  const session = useSession();
   const items = role === "analyst" ? analystItems : managerItems;
+
+  const signOut = () => {
+    clearSession();
+    router.replace("/login");
+  };
 
   return (
     <main className="min-h-screen bg-[var(--background)] text-slate-950">
@@ -95,17 +102,22 @@ export default function AppShell({
               <div className="flex items-center gap-3">
                 <Building2 className="text-[var(--carrier-blue)]" size={20} />
                 <div>
-                  <p className="text-sm font-black text-[var(--ink-blue)]">Carrier Blue Desk</p>
-                  <p className="text-xs text-slate-600">{role === "analyst" ? "Analyst" : "Manager"} access</p>
+                  <p className="max-w-[170px] truncate text-sm font-black text-[var(--ink-blue)]">
+                    {session?.user.name || "Carrier Blue Desk"}
+                  </p>
+                  <p className="max-w-[170px] truncate text-xs text-slate-600" title={session?.user.email}>
+                    {role === "analyst" ? "Analyst" : "Manager"}
+                    {session?.user.email ? ` · ${session.user.email}` : " access"}
+                  </p>
                 </div>
               </div>
               <button
                 className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-bold text-[var(--ink-blue)]"
-                onClick={() => router.push("/login")}
+                onClick={signOut}
                 type="button"
               >
                 <LogOut size={16} />
-                Switch role
+                Sign out
               </button>
             </div>
           </div>

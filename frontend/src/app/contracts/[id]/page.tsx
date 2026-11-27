@@ -1,7 +1,8 @@
 "use client";
 
 import { Badge, StatCard } from "@/components/DashboardPrimitives";
-import api from "@/lib/api";
+import api, { errorMessage } from "@/lib/api";
+import { useRequireAuth } from "@/lib/auth";
 import { formatLabel, riskTone, workflowTone } from "@/lib/risk";
 import type { ClauseCitation, Contract, RiskBreakdown } from "@/lib/types";
 import { AxiosError } from "axios";
@@ -19,6 +20,7 @@ import {
   Wrench,
   XCircle,
   Zap,
+  Trash2,
 } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -157,10 +159,9 @@ export default function ContractPage() {
   const [contract, setContract] = useState<Contract | null>(null);
   const [active, setActive] = useState<Tab>("overview");
   const [loading, setLoading] = useState(false);
-  const [role] = useState<"analyst" | "manager">(() => {
-    if (typeof window === "undefined") return "analyst";
-    return localStorage.getItem("role") === "manager" ? "manager" : "analyst";
-  });
+  const user = useRequireAuth();
+  const role: "analyst" | "manager" = user?.role ?? "analyst";
+  const signedIn = !!user;
   const [error, setError] = useState("");
   const [hoveredCategory, setHoveredCategory] = useState<string>("Commercial");
 
@@ -175,11 +176,14 @@ export default function ContractPage() {
   const [recoError, setRecoError] = useState("");
 
   const fetchContract = useCallback(async () => {
+    if (!signedIn) return;
+
     const response = await api.get<Contract>(`/dashboard/contracts/${contractId}`);
     setContract(response.data);
-  }, [contractId]);
+  }, [contractId, signedIn]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchContract().catch((fetchError: unknown) => {
       console.error(fetchError);
       setError("Unable to load contract intelligence.");
@@ -239,7 +243,7 @@ export default function ContractPage() {
     }
   };
 
-  if (!contract) {
+  if (!user || !contract) {
     return (
       <main className="grid min-h-screen place-items-center bg-[var(--background)] text-sm font-black text-[var(--ink-blue)]">
         {error || "Loading contract intelligence"}
@@ -251,9 +255,9 @@ export default function ContractPage() {
   const missingClauses = contract.missing_clauses || [];
   const riskReasons = contract.risk_reasons || [];
   const citations = contract.clause_citations || [];
-  const ambiguityFindings: AmbiguityFinding[] = (contract as any).ambiguity_findings || [];
-  const ambiguityRiskLevel: string = (contract as any).ambiguity_risk_level || "NONE";
-  const totalAmbiguities: number = (contract as any).total_ambiguities || 0;
+  const ambiguityFindings: AmbiguityFinding[] = (contract.ambiguity_findings as AmbiguityFinding[] | undefined) || [];
+  const ambiguityRiskLevel: string = contract.ambiguity_risk_level || "NONE";
+  const totalAmbiguities: number = contract.total_ambiguities || 0;
 
   return (
     <main className="min-h-screen bg-[var(--background)] px-5 py-5 text-slate-950 sm:px-8 lg:px-10">
@@ -264,6 +268,23 @@ export default function ContractPage() {
       >
         <ArrowLeft size={16} />
         Back to dashboard
+      </button>
+
+      <button
+        className="mb-5 ml-3 inline-flex items-center gap-2 rounded-lg border border-red-200 bg-white px-4 py-2 text-sm font-black text-red-600 hover:bg-red-50"
+        onClick={async () => {
+          if (!window.confirm(`Delete "${contract.filename}" (RL-${contract.id})? This cannot be undone.`)) return;
+          try {
+            await api.delete(`/contracts/${contract.id}`);
+            router.push(role === "manager" ? "/manager/dashboard" : "/analyst/dashboard");
+          } catch (err) {
+            window.alert(errorMessage(err, "Could not delete the contract."));
+          }
+        }}
+        type="button"
+      >
+        <Trash2 size={16} />
+        Delete
       </button>
 
       {/* ── Header card ── */}
@@ -455,7 +476,7 @@ export default function ContractPage() {
                       <div className="mt-4">
                         <p className="text-xs font-black uppercase tracking-[0.14em] text-slate-400">Ambiguous Phrase</p>
                         <blockquote className="mt-2 border-l-4 border-amber-400 bg-amber-50 px-4 py-3 text-sm font-semibold leading-6 text-slate-800">
-                          "{finding.ambiguous_phrase}"
+                          &ldquo;{finding.ambiguous_phrase}&rdquo;
                         </blockquote>
                       </div>
                     )}

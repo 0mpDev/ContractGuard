@@ -1,23 +1,57 @@
 "use client";
 
-import { LockKeyhole, Mail, ShieldCheck, UserRoundCog } from "lucide-react";
+import api, { errorMessage } from "@/lib/api";
+import { homePathFor, saveSession, useSession, type Session } from "@/lib/auth";
+import { LockKeyhole, Mail, UserRound } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+type Mode = "login" | "register";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("analyst@risklens.ai");
-  const [password, setPassword] = useState("risklens");
-  const [role, setRole] = useState<"analyst" | "manager">("analyst");
+  const session = useSession();
+  const [mode, setMode] = useState<Mode>("login");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
-  const login = () => {
-    const resolvedEmail = email.trim() || `${role}@risklens.ai`;
+  // Already signed in? Skip the form.
+  useEffect(() => {
+    if (session) router.replace(homePathFor(session.user.role));
+  }, [session, router]);
 
-    localStorage.setItem("email", resolvedEmail);
-    localStorage.setItem("role", role);
-    localStorage.setItem("name", role === "analyst" ? "HVAC Analyst" : "Procurement Manager");
+  const switchMode = (next: Mode) => {
+    setMode(next);
+    setError("");
+  };
 
-    router.push(role === "analyst" ? "/analyst/dashboard" : "/manager/dashboard");
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError("");
+
+    if (mode === "register" && password.length < 8) {
+      setError("Password must be at least 8 characters.");
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+
+      const response =
+        mode === "login"
+          ? await api.post<{ access_token: string; user: Session["user"] }>("/auth/login", { email, password })
+          : await api.post<{ access_token: string; user: Session["user"] }>("/auth/register", { name, email, password });
+
+      saveSession({ token: response.data.access_token, user: response.data.user });
+      router.replace(homePathFor(response.data.user.role));
+    } catch (err: unknown) {
+      setError(errorMessage(err, mode === "login" ? "Sign in failed." : "Could not create the account."));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -57,21 +91,51 @@ export default function LoginPage() {
       </section>
 
       <section className="flex items-center justify-center px-5 py-10">
-        <div className="w-full max-w-md rounded-lg border border-blue-100 bg-white p-6 shadow-sm sm:p-8">
-          <p className="text-xs font-black uppercase tracking-[0.16em] text-[var(--carrier-blue)]">Secure demo login</p>
-          <h2 className="mt-2 text-3xl font-black text-[var(--ink-blue)]">Welcome back</h2>
+        <form
+          className="w-full max-w-md rounded-lg border border-blue-100 bg-white p-6 shadow-sm sm:p-8"
+          noValidate
+          onSubmit={submit}
+        >
+          <p className="text-xs font-black uppercase tracking-[0.16em] text-[var(--carrier-blue)]">
+            {mode === "login" ? "Secure sign in" : "New analyst account"}
+          </p>
+          <h2 className="mt-2 text-3xl font-black text-[var(--ink-blue)]">
+            {mode === "login" ? "Welcome back" : "Create your account"}
+          </h2>
           <p className="mt-2 text-sm leading-6 text-slate-600">
-            Use any dummy email and password. The selected role controls which workflow opens.
+            {mode === "login"
+              ? "Sign in with your ContractGuard account. Your role decides which workspace opens."
+              : "New accounts are created as Analysts. Manager accounts are set up by an administrator."}
           </p>
 
           <div className="mt-7 space-y-4">
+            {mode === "register" ? (
+              <label className="block">
+                <span className="text-xs font-black uppercase tracking-[0.14em] text-slate-500">Full name</span>
+                <span className="mt-2 flex h-12 items-center gap-3 rounded-lg border border-blue-100 px-3">
+                  <UserRound size={18} className="text-[var(--carrier-blue)]" />
+                  <input
+                    autoComplete="name"
+                    className="min-w-0 flex-1 outline-none"
+                    maxLength={80}
+                    onChange={(event) => setName(event.target.value)}
+                    required
+                    type="text"
+                    value={name}
+                  />
+                </span>
+              </label>
+            ) : null}
+
             <label className="block">
               <span className="text-xs font-black uppercase tracking-[0.14em] text-slate-500">Email</span>
               <span className="mt-2 flex h-12 items-center gap-3 rounded-lg border border-blue-100 px-3">
                 <Mail size={18} className="text-[var(--carrier-blue)]" />
                 <input
+                  autoComplete="email"
                   className="min-w-0 flex-1 outline-none"
                   onChange={(event) => setEmail(event.target.value)}
+                  required
                   type="email"
                   value={email}
                 />
@@ -83,42 +147,46 @@ export default function LoginPage() {
               <span className="mt-2 flex h-12 items-center gap-3 rounded-lg border border-blue-100 px-3">
                 <LockKeyhole size={18} className="text-[var(--carrier-blue)]" />
                 <input
+                  autoComplete={mode === "login" ? "current-password" : "new-password"}
                   className="min-w-0 flex-1 outline-none"
+                  maxLength={72}
                   onChange={(event) => setPassword(event.target.value)}
+                  required
                   type="password"
                   value={password}
                 />
               </span>
+              {mode === "register" ? (
+                <span className="mt-1 block text-xs text-slate-500">At least 8 characters.</span>
+              ) : null}
             </label>
 
-            <label className="block">
-              <span className="text-xs font-black uppercase tracking-[0.14em] text-slate-500">Role</span>
-              <span className="mt-2 flex h-12 items-center gap-3 rounded-lg border border-blue-100 px-3">
-                <UserRoundCog size={18} className="text-[var(--carrier-blue)]" />
-                <select
-                  className="min-w-0 flex-1 bg-white outline-none"
-                  onChange={(event) => {
-                    const nextRole = event.target.value as "analyst" | "manager";
-                    setRole(nextRole);
-                    setEmail(`${nextRole}@risklens.ai`);
-                  }}
-                  value={role}
-                >
-                  <option value="analyst">Analyst</option>
-                  <option value="manager">Manager</option>
-                </select>
-              </span>
-            </label>
+            {error ? (
+              <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700" role="alert">
+                {error}
+              </p>
+            ) : null}
 
             <button
-              className="h-12 w-full rounded-lg bg-[var(--carrier-blue)] font-black text-white transition hover:bg-[var(--ink-blue)]"
-              onClick={login}
-              type="button"
+              className="h-12 w-full rounded-lg bg-[var(--carrier-blue)] font-black text-white transition hover:bg-[var(--ink-blue)] disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={submitting || !email || !password || (mode === "register" && !name.trim())}
+              type="submit"
             >
-              Login
+              {submitting ? "Please wait..." : mode === "login" ? "Sign in" : "Create account"}
             </button>
+
+            <p className="text-center text-sm text-slate-600">
+              {mode === "login" ? "New here?" : "Already have an account?"}{" "}
+              <button
+                className="font-black text-[var(--carrier-blue)] hover:underline"
+                onClick={() => switchMode(mode === "login" ? "register" : "login")}
+                type="button"
+              >
+                {mode === "login" ? "Create an account" : "Sign in"}
+              </button>
+            </p>
           </div>
-        </div>
+        </form>
       </section>
     </main>
   );

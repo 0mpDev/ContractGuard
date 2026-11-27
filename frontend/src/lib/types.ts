@@ -62,6 +62,9 @@ export type Contract = {
   status: string;
   workflow_status: WorkflowStatus | string;
   submitted_by?: string;
+  ambiguity_findings?: unknown[];
+  ambiguity_risk_level?: string;
+  total_ambiguities?: number;
   assigned_manager?: string;
   analyst_notes?: string;
   manager_notes?: string;

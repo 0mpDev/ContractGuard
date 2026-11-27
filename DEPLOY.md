@@ -1,4 +1,4 @@
-# Deploying RiskLens AI
+# Deploying ContractGuard
 
 Architecture: **Next.js frontend (Vercel)** → **FastAPI backend (Render, Docker)** → **Postgres (Supabase)**. LLM = Groq.
 Deploy in this order: database → backend → frontend → (tighten CORS).
@@ -19,7 +19,14 @@ Push this repo (keep `backend/` and `frontend/` as top-level folders).
    |---|---|
    | `GROQ_API_KEY` | from console.groq.com |
    | `DATABASE_URL` | the Supabase URI from step 1 |
+   | `JWT_SECRET` | a long random string (see below) |
+   | `MANAGER_EMAIL` | email of the manager account, e.g. `manager@yourcompany.com` |
+   | `MANAGER_PASSWORD` | a strong password for that manager account |
    | `ALLOWED_ORIGINS` | set after step 3 (your Vercel URL) — leave blank for now |
+
+   Generate `JWT_SECRET` with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+   People create their own **Analyst** accounts on the sign-up page; the **Manager** account only exists
+   because of `MANAGER_EMAIL` / `MANAGER_PASSWORD` (change the password there and redeploy to reset it).
 4. Deploy. Verify: `https://<your-api>.onrender.com/contracts/model-health` → `"status": "configured"`, and `/dashboard/health` → `"connected": true`.
 
 ## 3. Frontend — Vercel
@@ -33,10 +40,13 @@ Push this repo (keep `backend/` and `frontend/` as top-level folders).
 Back in Render, set `ALLOWED_ORIGINS=https://<your-app>.vercel.app` and redeploy the backend.
 
 ## Smoke test
-Open the Vercel URL → Login (Analyst) → upload a PDF → wait ~30-60s → contract detail page loads → try Submit to Manager → log in as Manager and approve.
+Open the Vercel URL → Create an account (Analyst) → upload a PDF → wait ~30-60s → contract detail page loads → try Submit to Manager → sign out, sign in with the manager account and approve.
 
 ## Known limitations to be aware of
-- **No real authentication.** "Login" just stores role/email in browser localStorage, and the API has no auth. Anyone with the URL can act as a manager or call the API directly. Fine for a demo; add auth (e.g. Supabase Auth + JWT checks in FastAPI) before real use.
+- **Sessions use a token stored in the browser (localStorage).** Fine for this app; for higher-security setups
+  move to httpOnly cookies or an identity provider (Supabase Auth, Auth0, SSO).
+- **Contracts uploaded before authentication was added** were saved under a placeholder owner, so analysts won't see
+  them (managers still do). Re-upload them, or reassign them in SQL: `UPDATE contracts SET submitted_by = 'real@email.com' WHERE submitted_by = 'analyst@risklens.ai';`
 - **Uploaded PDFs live on the container's local disk**, which is wiped on every Render deploy/restart on the free tier. Analysis results are in Postgres so the app keeps working, but "Generate Recommendations" loses the original-text context, and citations can't be rebuilt, for contracts uploaded before a restart. Fix: attach a Render persistent disk mounted at `/app/uploads`, or move files to Supabase Storage/S3.
 - **Free-tier cold starts:** Render free services sleep after inactivity; first request can take ~30-60s. Uploads also take 30-60s of LLM time — keep the request timeout in mind.
 - Groq free tier rate limits apply (the README mentions a model fallback chain, but the code currently only uses `llama-3.3-70b-versatile`).

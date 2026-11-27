@@ -2,9 +2,10 @@
 
 import AppShell from "@/components/AppShell";
 import { ContractTable, FilterSelect, StatCard } from "@/components/DashboardPrimitives";
-import api from "@/lib/api";
+import api, { errorMessage } from "@/lib/api";
+import { useRequireAuth } from "@/lib/auth";
 import { averageRisk, countByRisk, documentTypes, riskBands, workflowStatuses } from "@/lib/risk";
-import type { ManagerDashboardData } from "@/lib/types";
+import type { Contract, ManagerDashboardData } from "@/lib/types";
 import { BarChart3, CheckCircle2, Database, MailCheck, ShieldAlert, TrendingUp } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -30,17 +31,28 @@ export default function ManagerDashboard() {
   const [data, setData] = useState<ManagerDashboardData | null>(null);
   const [filters, setFilters] = useState(defaultFilters);
 
-  useEffect(() => {
-    localStorage.setItem("role", "manager");
-    localStorage.setItem("email", localStorage.getItem("email") || "manager@risklens.ai");
-  }, []);
+  const user = useRequireAuth("manager");
+  const signedIn = !!user;
 
   const fetchQueue = useCallback(async () => {
+    if (!signedIn) return;
+
     const response = await api.get<ManagerDashboardData>("/dashboard/manager", {
       params: filters,
     });
     setData(response.data);
-  }, [filters]);
+  }, [filters, signedIn]);
+
+  const handleDelete = async (contract: Contract) => {
+    if (!window.confirm(`Delete "${contract.filename}" (RL-${contract.id})? This cannot be undone.`)) return;
+    try {
+      await api.delete(`/contracts/${contract.id}`);
+      await fetchQueue();
+    } catch (error) {
+      window.alert(errorMessage(error, "Could not delete the contract."));
+    }
+  };
+
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -128,7 +140,8 @@ export default function ManagerDashboard() {
             </Panel>
           </div>
 
-          <ContractTable contracts={queue.slice(0, 6)} emptyText="No contracts are waiting in the manager queue." onOpen={(id) => router.push(`/contracts/${id}`)} />
+          <ContractTable contracts={queue.slice(0, 6)} emptyText="No contracts are waiting in the manager queue." onOpen={(id) => router.push(`/contracts/${id}`)}
+      onDelete={handleDelete} />
         </div>
       ) : null}
 
@@ -142,6 +155,7 @@ export default function ManagerDashboard() {
       contracts={allContracts}
       emptyText="No contracts found."
       onOpen={(id) => router.push(`/contracts/${id}`)}
+      onDelete={handleDelete}
     />
   </div>
 ) : null}

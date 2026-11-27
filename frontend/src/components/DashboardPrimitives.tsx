@@ -2,7 +2,7 @@
 
 import type { Contract } from "@/lib/types";
 import { formatLabel, riskTone, workflowTone } from "@/lib/risk";
-import { ArrowUpRight, FileText } from "lucide-react";
+import { ArrowUpRight, FileText, Trash2 } from "lucide-react";
 
 export function StatCard({
   label,
@@ -63,10 +63,12 @@ export function FilterSelect({
 export function ContractTable({
   contracts,
   onOpen,
+  onDelete,
   emptyText,
 }: {
   contracts: Contract[];
   onOpen: (id: number) => void;
+  onDelete?: (contract: Contract) => void;
   emptyText: string;
 }) {
   if (!contracts.length) {
@@ -89,6 +91,7 @@ export function ContractTable({
               <th className="px-5 py-4">Risk</th>
               <th className="px-5 py-4">Workflow</th>
               <th className="px-5 py-4 text-right">Score</th>
+              {onDelete ? <th className="px-3 py-4"><span className="sr-only">Delete</span></th> : null}
             </tr>
           </thead>
           <tbody className="divide-y divide-blue-50">
@@ -125,6 +128,22 @@ export function ContractTable({
                     <ArrowUpRight size={15} />
                   </span>
                 </td>
+                {onDelete ? (
+                  <td className="px-3 py-4 text-right">
+                    <button
+                      aria-label={`Delete ${contract.filename}`}
+                      title="Delete contract"
+                      className="rounded-md p-2 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onDelete(contract);
+                      }}
+                      type="button"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </td>
+                ) : null}
               </tr>
             ))}
           </tbody>

@@ -2,7 +2,8 @@
 
 import AppShell from "@/components/AppShell";
 import { ContractTable, FilterSelect, StatCard } from "@/components/DashboardPrimitives";
-import api from "@/lib/api";
+import api, { errorMessage } from "@/lib/api";
+import { useRequireAuth } from "@/lib/auth";
 import { averageRisk, countByRisk, documentTypes, riskBands, workflowStatuses } from "@/lib/risk";
 import type { AnalystDashboardData, Contract } from "@/lib/types";
 import { AxiosError } from "axios";
@@ -30,20 +31,28 @@ export default function AnalystDashboard() {
   const [filters, setFilters] = useState(defaultFilters);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
-  const [email] = useState(() =>
-    typeof window === "undefined" ? "analyst@risklens.ai" : localStorage.getItem("email") || "analyst@risklens.ai",
-  );
-
-  useEffect(() => {
-    localStorage.setItem("role", "analyst");
-  }, []);
+  const user = useRequireAuth("analyst");
+  const email = user?.email;
 
   const fetchDashboard = useCallback(async () => {
-    const response = await api.get<AnalystDashboardData>(`/dashboard/analyst/${email}`, {
+    if (!email) return;
+
+    const response = await api.get<AnalystDashboardData>(`/dashboard/analyst/${encodeURIComponent(email)}`, {
       params: filters,
     });
     setData(response.data);
   }, [email, filters]);
+
+  const handleDelete = async (contract: Contract) => {
+    if (!window.confirm(`Delete "${contract.filename}" (RL-${contract.id})? This cannot be undone.`)) return;
+    try {
+      await api.delete(`/contracts/${contract.id}`);
+      await fetchDashboard();
+    } catch (error) {
+      window.alert(errorMessage(error, "Could not delete the contract."));
+    }
+  };
+
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -156,7 +165,8 @@ export default function AnalystDashboard() {
             </Panel>
           </div>
 
-          <ContractTable contracts={contracts.slice(0, 6)} emptyText="No contracts match this view yet." onOpen={(id) => router.push(`/contracts/${id}`)} />
+          <ContractTable contracts={contracts.slice(0, 6)} emptyText="No contracts match this view yet." onOpen={(id) => router.push(`/contracts/${id}`)}
+      onDelete={handleDelete} />
 
           <div className="grid gap-6 xl:grid-cols-3">
             <SignalCard title="High-risk attention" value={riskCounts.high + riskCounts.critical} detail="Contracts requiring clause negotiation or manager review" />
@@ -171,7 +181,8 @@ export default function AnalystDashboard() {
           <Panel title="Contract filters" icon={<ClipboardList size={20} />}>
             <Filters filters={filters} onChange={updateFilter} />
           </Panel>
-          <ContractTable contracts={contracts} emptyText="No contracts found for the selected filters." onOpen={(id) => router.push(`/contracts/${id}`)} />
+          <ContractTable contracts={contracts} emptyText="No contracts found for the selected filters." onOpen={(id) => router.push(`/contracts/${id}`)}
+      onDelete={handleDelete} />
         </div>
       ) : null}
 

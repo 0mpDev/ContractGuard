@@ -22,7 +22,7 @@ def compose_vendor_email(contract, decision: str, notes: str | None = None):
     manager_note = notes or contract.manager_notes or ""
 
     if decision == "APPROVE":
-        subject = f"RiskLens Approval: {contract.filename}"
+        subject = f"ContractGuard Approval: {contract.filename}"
         body = (
             f"Dear {vendor},\n\n"
             f"Your {doc_type} has been approved after AI-assisted risk review "
@@ -31,11 +31,11 @@ def compose_vendor_email(contract, decision: str, notes: str | None = None):
             f"Risk score   : {contract.overall_risk_score}/100\n"
             f"Notes        : {manager_note or 'Approved as reviewed.'}\n\n"
             "Please proceed as per the agreed terms.\n\n"
-            "Regards,\nRiskLens Procurement Team"
+            "Regards,\nContractGuard Procurement Team"
         )
 
     elif decision == "NEGOTIATE":
-        subject = f"RiskLens Negotiation Required: {contract.filename}"
+        subject = f"ContractGuard Negotiation Required: {contract.filename}"
         body = (
             f"Dear {vendor},\n\n"
             f"Your {doc_type} submission requires negotiation before approval. "
@@ -43,12 +43,12 @@ def compose_vendor_email(contract, decision: str, notes: str | None = None):
             f"Key concerns : {concerns}\n"
             f"Notes        : {manager_note or 'Please address the risk report observations.'}\n\n"
             "Kindly resubmit after incorporating the requested changes.\n\n"
-            "Regards,\nRiskLens Procurement Team"
+            "Regards,\nContractGuard Procurement Team"
         )
 
     # FIX 3 — SEND_BACK gets its own clear template
     elif decision == "SEND_BACK":
-        subject = f"RiskLens Changes Requested: {contract.filename}"
+        subject = f"ContractGuard Changes Requested: {contract.filename}"
         body = (
             f"Dear {vendor},\n\n"
             f"Your {doc_type} has been sent back for revisions. "
@@ -56,12 +56,12 @@ def compose_vendor_email(contract, decision: str, notes: str | None = None):
             f"Key concerns : {concerns}\n"
             f"Notes        : {manager_note or 'Please revise and resubmit.'}\n\n"
             "Kindly address the noted concerns and resubmit at your earliest.\n\n"
-            "Regards,\nRiskLens Procurement Team"
+            "Regards,\nContractGuard Procurement Team"
         )
 
     # FIX 3 — ESCALATE gets its own informational template
     elif decision == "ESCALATE":
-        subject = f"RiskLens Escalation Notice: {contract.filename}"
+        subject = f"ContractGuard Escalation Notice: {contract.filename}"
         body = (
             f"Dear {vendor},\n\n"
             f"Your {doc_type} has been escalated for senior management review "
@@ -71,12 +71,12 @@ def compose_vendor_email(contract, decision: str, notes: str | None = None):
             f"Key concerns : {concerns}\n"
             f"Notes        : {manager_note or 'Awaiting senior review.'}\n\n"
             "You will be contacted once the review is complete.\n\n"
-            "Regards,\nRiskLens Procurement Team"
+            "Regards,\nContractGuard Procurement Team"
         )
 
     else:
         # REJECT — default for unknown decisions too
-        subject = f"RiskLens Rejection: {contract.filename}"
+        subject = f"ContractGuard Rejection: {contract.filename}"
         body = (
             f"Dear {vendor},\n\n"
             f"Your {doc_type} has not been approved in its current form "
@@ -85,7 +85,7 @@ def compose_vendor_email(contract, decision: str, notes: str | None = None):
             f"Risk score   : {contract.overall_risk_score}/100\n"
             f"Key concerns : {concerns}\n"
             f"Notes        : {manager_note or 'Please refer to the attached risk report.'}\n\n"
-            "Regards,\nRiskLens Procurement Team"
+            "Regards,\nContractGuard Procurement Team"
         )
 
     return subject, body

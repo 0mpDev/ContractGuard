@@ -39,7 +39,8 @@ Base = declarative_base()
 
 
 def init_db():
-    from app.models.contract import Contract
+    from app.models.contract import Contract  # noqa: F401
+    from app.models.user import User  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
 

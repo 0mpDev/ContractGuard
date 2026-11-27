@@ -1,4 +1,5 @@
-from app.services.llm import get_client
+from app.config import GROQ_MODEL
+from app.services.llm import get_client, parse_llm_json
 import json
 
 
@@ -68,7 +69,7 @@ Document:
 """
 
     response = get_client().chat.completions.create(
-        model="openai/gpt-oss-120b",
+        model=GROQ_MODEL,
         temperature=0,
         messages=[
             {
@@ -83,8 +84,4 @@ Document:
     )
 
     result = response.choices[0].message.content.strip()
-
-    if result.startswith("```"):
-        result = result.replace("```json", "").replace("```", "").strip()
-
-    return json.loads(result)
+    return parse_llm_json(result)

@@ -1,4 +1,5 @@
-from app.services.llm import get_client
+from app.config import GROQ_MODEL
+from app.services.llm import get_client, parse_llm_json
 # app/services/remediation_engine.py
 
 import json
@@ -102,7 +103,7 @@ Limit to 10 recommendations maximum.
 
     try:
         response = get_client().chat.completions.create(
-            model="openai/gpt-oss-120b",
+            model=GROQ_MODEL,
             temperature=0,
             messages=[
                 {
@@ -117,11 +118,7 @@ Limit to 10 recommendations maximum.
         )
 
         result = response.choices[0].message.content.strip()
-
-        if result.startswith("```"):
-            result = result.replace("```json", "").replace("```", "").strip()
-
-        return json.loads(result)
+        return parse_llm_json(result)
 
     except Exception as e:
         return {
